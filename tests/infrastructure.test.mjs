@@ -37,6 +37,7 @@ test('WebSocket is authenticated on connect and sends chat through $default', ()
   assert.equal(template.Resources.ConnectRoute.Properties.AuthorizationType, 'CUSTOM');
   assert.equal(template.Resources.DefaultRoute.Properties.RouteKey, '$default');
   assert.equal(template.Resources.ConnectAuthorizer.Properties.AuthorizerType, 'REQUEST');
+  assert.deepEqual(template.Resources.ConnectAuthorizer.Properties.IdentitySource, ['route.request.querystring.access_token']);
   assert.equal(template.Resources.Stage.Properties.DefaultRouteSettings.DataTraceEnabled, false);
   assert.equal(template.Resources.PhotosBucket.Properties.PublicAccessBlockConfiguration.BlockPublicPolicy, true);
 });

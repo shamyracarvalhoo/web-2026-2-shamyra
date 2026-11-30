@@ -107,7 +107,7 @@ export const template = {
     AuthorizerPermission: invokePermission('AuthorizerFunction'), HandlerPermission: invokePermission('HandlerFunction'),
     ConnectAuthorizer: resource('AWS::ApiGatewayV2::Authorizer', {
       ApiId: ref('WebSocketApi'), Name: 'cognito-access-token', AuthorizerType: 'REQUEST',
-      AuthorizerUri: integrationUri('AuthorizerFunction'), IdentitySource: ['$request.querystring.access_token'],
+      AuthorizerUri: integrationUri('AuthorizerFunction'), IdentitySource: ['route.request.querystring.access_token'],
     }),
     ChatIntegration: resource('AWS::ApiGatewayV2::Integration', { ApiId: ref('WebSocketApi'), IntegrationType: 'AWS_PROXY', IntegrationMethod: 'POST', IntegrationUri: integrationUri('HandlerFunction'), TimeoutInMillis: 29000 }),
     ConnectRoute: resource('AWS::ApiGatewayV2::Route', { ApiId: ref('WebSocketApi'), RouteKey: '$connect', AuthorizationType: 'CUSTOM', AuthorizerId: ref('ConnectAuthorizer'), Target: sub('integrations/${ChatIntegration}') }),
