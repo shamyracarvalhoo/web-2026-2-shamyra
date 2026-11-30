@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.build/
+.local/
+__pycache__/
+.venv/
+.env*
+deploy.local.json
+deployment-outputs.json
+frontend/config.local.js
+*.log

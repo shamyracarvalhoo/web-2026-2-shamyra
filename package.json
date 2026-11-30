@@ -1,0 +1,38 @@
+{
+  "name": "web-2026-2-shamyra",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "build": "node scripts/build.mjs",
+    "export": "node scripts/export.mjs",
+    "deploy": "node scripts/deploy.mjs",
+    "deploy:lab": "node scripts/lab.mjs deploy",
+    "secret": "node scripts/set-secret.mjs",
+    "secret:lab": "node scripts/lab.mjs secret"
+  },
+  "dependencies": {
+    "@aws-sdk/client-apigatewaymanagementapi": "^3.0.0",
+    "@aws-sdk/client-dynamodb": "^3.0.0",
+    "@aws-sdk/client-s3": "^3.0.0",
+    "@aws-sdk/client-secrets-manager": "^3.0.0",
+    "@aws-sdk/lib-dynamodb": "^3.0.0",
+    "@aws-sdk/s3-request-presigner": "^3.0.0",
+    "aws-jwt-verify": "^5.0.0"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-acm": "^3.1161.0",
+    "@aws-sdk/client-cloudformation": "^3.0.0",
+    "@aws-sdk/client-cloudfront": "^3.0.0",
+    "@aws-sdk/client-ec2": "^3.0.0",
+    "@aws-sdk/client-ssm": "^3.0.0",
+    "@aws-sdk/client-sts": "^3.0.0",
+    "esbuild": "^0.25.0",
+    "fflate": "^0.8.2"
+  }
+}

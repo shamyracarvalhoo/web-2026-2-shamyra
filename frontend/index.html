@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#e86940">
+  <meta name="description" content="Encontre o que perdeu. Ajude alguém a reencontrar. Achados e Perdidos da comunidade UFERSA.">
+  <title>Reencontra · Achados e Perdidos UFERSA</title>
+  <link rel="icon" href="/assets/favicon.svg"><link rel="stylesheet" href="/styles.css">
+  <script src="/config.js"></script><script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Pular para o conteúdo</a>
+  <aside class="sidebar" aria-label="Menu principal">
+    <a href="#home" class="brand"><span class="brand-mark">↗<span>↙</span></span><span>reencontra<span class="brand-period">.</span><small>ACHADOS E PERDIDOS · UFERSA</small></span></a>
+    <div class="sidebar-caption">FEITO PELA NOSSA COMUNIDADE</div>
+    <nav id="navigation">
+      <a href="#home" data-view="home"><svg><use href="/assets/icons.svg#grid"/></svg>Visão geral</a>
+      <a href="#found" data-view="found"><svg><use href="/assets/icons.svg#box"/></svg>Objetos encontrados<span id="found-count" class="nav-count">—</span></a>
+      <a href="#lost" data-view="lost"><svg><use href="/assets/icons.svg#search"/></svg>Objetos perdidos</a>
+      <div class="nav-divider"></div>
+      <span class="nav-label">MEU ESPAÇO</span>
+      <a href="#mine" data-view="mine"><svg><use href="/assets/icons.svg#folder"/></svg>Meus registros</a>
+      <a href="#requests" data-view="requests"><svg><use href="/assets/icons.svg#arrows"/></svg>Solicitações<span id="request-count" class="nav-count" hidden>0</span></a>
+      <a href="#assistant" data-view="assistant"><svg><use href="/assets/icons.svg#spark"/></svg>Assistente virtual<span class="ai-badge">IA</span></a>
+      <a href="#admin" data-view="admin" id="admin-link" hidden><svg><use href="/assets/icons.svg#shield"/></svg>Administração</a>
+    </nav>
+    <div class="sidebar-bottom"><div class="community-note"><span>♡</span><strong>Pequenos gestos.<br>Grandes reencontros.</strong><p>Encontrou algo no campus?<br>Alguém está procurando por isso.</p></div><a href="#profile" class="user-card" id="user-card"><span class="avatar">U</span><span><strong id="user-name">Comunidade UFERSA</strong><small id="user-role">Seu espaço no campus</small></span><svg><use href="/assets/icons.svg#chevron"/></svg></a></div>
+  </aside>
+  <div class="page-shell">
+    <header class="topbar"><button class="icon-button mobile-menu" id="menu-button" aria-label="Abrir menu" aria-expanded="false"><svg><use href="/assets/icons.svg#menu"/></svg></button><div class="breadcrumb">Comunidade <span>/</span> <strong id="breadcrumb-current">Visão geral</strong></div><div class="top-actions"><span class="campus"><span></span>Campus Pau dos Ferros</span><button class="icon-button" id="notifications-button" aria-label="Ver solicitações"><svg><use href="/assets/icons.svg#bell"/></svg></button><button class="button small secondary" id="login-button">Entrar na conta <span>↗</span></button></div></header>
+    <div class="demo-banner" id="demo-banner" hidden><span><strong>Ambiente local</strong> · Registros iniciais são exemplos; alterações ficam neste computador.</span><button id="demo-switch">Experimentar administração ↗</button></div>
+    <main id="content" tabindex="-1"></main>
+    <footer class="page-footer"><span><strong>reencontra.</strong> Um campus mais conectado.</span><span>Projeto acadêmico · UFERSA · 2026</span></footer>
+  </div>
+  <dialog id="modal"><div id="modal-content"></div></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
