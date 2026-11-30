@@ -137,6 +137,17 @@ r.ApiInstance=res('AWS::EC2::Instance',{
 },{DependsOn:['PublicRoute','RouteAssociation']});
 r.ApiAddress=res('AWS::EC2::EIP',{Domain:'vpc',InstanceId:ref('ApiInstance')},{DependsOn:'GatewayAttachment'});
 const distribution=r.FrontendDistribution.Properties.DistributionConfig;
+// The Learner Lab blocks CreateOriginAccessControl. The static S3 origin uses read-only OAI instead.
+delete r.OriginAccess;
+r.OriginIdentity=res('AWS::CloudFront::CloudFrontOriginAccessIdentity',{
+  CloudFrontOriginAccessIdentityConfig:{Comment:sub('${AWS::StackName} static frontend')},
+});
+const staticOrigin=distribution.Origins.find(({Id})=>Id==='PrivateS3');
+delete staticOrigin.OriginAccessControlId;
+staticOrigin.S3OriginConfig.OriginAccessIdentity=sub('origin-access-identity/cloudfront/${OriginIdentity}');
+const staticAccess=r.FrontendBucketPolicy.Properties.PolicyDocument.Statement.find(({Sid})=>Sid==='CloudFrontOnly');
+staticAccess.Principal={CanonicalUser:att('OriginIdentity','S3CanonicalUserId')};
+delete staticAccess.Condition;
 distribution.Aliases=iff('HasFrontendDomain',[ref('FrontendDomain'),iff('HasPersistenceDomain',ref('PersistenceDomain'))],[]);
 distribution.Origins.push({Id:'Ec2Api',DomainName:att('ApiInstance','PublicDnsName'),CustomOriginConfig:{HTTPPort:8080,OriginProtocolPolicy:'http-only',OriginReadTimeout:30},OriginCustomHeaders:[{HeaderName:'X-Origin-Token',HeaderValue:sub('{{resolve:secretsmanager:${OriginSecret}:SecretString:token}}')}]});
 // The EIP is attached before CloudFront resolves the instance hostname.

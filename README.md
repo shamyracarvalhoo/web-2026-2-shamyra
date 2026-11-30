@@ -59,7 +59,7 @@ Os acessos do navegador usam HTTPS/WSS. Nesta versão acadêmica, o trecho Cloud
 
 ## Publicação no AWS Academy
 
-A configuração de exemplo seleciona `chatProvider: "strands"` e usa o Amazon Nova Lite da avaliação. O script de implantação empacota o agente Python para o Lambda. Use Python com `pip` e acesso ao PyPI. Se necessário, indique o executável pelo ambiente `STRANDS_PYTHON`.
+A configuração de exemplo seleciona `chatProvider: "strands"` e usa o Amazon Nova Lite da avaliação. O script de implantação empacota o agente Python para o Lambda. Use Python com `pip` e acesso ao PyPI. Se necessário, indique o executável pelo ambiente `STRANDS_PYTHON`. O acesso do CloudFront ao bucket privado do site usa uma OAI com permissão de leitura.
 
 ### 1. Iniciar o laboratório
 

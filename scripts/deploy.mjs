@@ -14,6 +14,13 @@ import { buildProject } from './build.mjs';
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function main() {
   const config = await settings();
+  const cf = new CloudFormationClient({ region: config.region });
+  let existing;
+  try { existing = (await cf.send(new DescribeStacksCommand({ StackName: config.stackName }))).Stacks[0]; }
+  catch (error) { if (error.name !== 'ValidationError' || !error.message.includes('does not exist')) throw error; }
+  if (existing?.StackStatus === 'ROLLBACK_COMPLETE') {
+    throw new Error(`A pilha ${config.stackName} foi revertida durante a criação. Use um novo stackName para a tentativa corrigida.`);
+  }
   await buildProject();
   let agentZip;
   if (config.chatProvider === 'strands') {
@@ -22,7 +29,6 @@ async function main() {
     if (packaging.status !== 0) throw new Error('Falha ao empacotar o agente Strands. Confira o Python com pip e o acesso ao PyPI.');
     agentZip = await readFile(path.join(projectRoot, '.build/strands.zip'));
   }
-  const cf = new CloudFormationClient({ region: config.region });
   const s3 = new S3Client({ region: config.region });
   const identity = await new STSClient({ region: config.region }).send(new GetCallerIdentityCommand({}));
   const certificateDomains = new Map();
@@ -65,9 +71,6 @@ async function main() {
   inputs.StrandsCodeKey = strandsKey;
   inputs.BedrockModelId = config.bedrockModelId || 'amazon.nova-lite-v1:0';
   const parameters = { StackName: config.stackName, TemplateBody, Capabilities: ['CAPABILITY_IAM'], Parameters: Object.entries(inputs).map(([ParameterKey, ParameterValue]) => ({ ParameterKey, ParameterValue })) };
-  let existing;
-  try { existing = (await cf.send(new DescribeStacksCommand({ StackName: config.stackName }))).Stacks[0]; }
-  catch (error) { if (error.name !== 'ValidationError' || !error.message.includes('does not exist')) throw error; }
   let changed = true;
   if (existing) {
     parameters.Parameters.push({ ParameterKey:'FallbackFrontendUrl', UsePreviousValue:true });
@@ -83,7 +86,7 @@ async function main() {
     if (!changed || ['CREATE_COMPLETE', 'UPDATE_COMPLETE'].includes(status)) break;
     if (!status.endsWith('_IN_PROGRESS') || Date.now() - started > 45 * 60000) {
       const events = await cf.send(new DescribeStackEventsCommand({ StackName: config.stackName }));
-      for (const event of events.StackEvents.filter((e) => e.ResourceStatus?.endsWith('FAILED')).slice(0, 5)) console.error(`${event.LogicalResourceId}: ${event.ResourceStatusReason}`);
+      for (const event of (events.StackEvents || []).filter((e) => e.ResourceStatus?.endsWith('FAILED') && !/resource creation cancell?ed/i.test(e.ResourceStatusReason || '')).slice(0, 5)) console.error(`${event.LogicalResourceId}: ${event.ResourceStatusReason}`);
       throw new Error(`CloudFormation: ${status}. Consulte os eventos da stack antes de tentar novamente.`);
     }
     console.log(`Infraestrutura: ${status}`);

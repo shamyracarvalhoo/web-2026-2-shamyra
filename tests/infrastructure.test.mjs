@@ -44,6 +44,18 @@ test('Learner Lab deployment reuses existing roles and keeps HTTP API caching di
   assert.equal(behavior.CachePolicyId,'4135ea2d-6df8-44a3-9df3-4b5a84be39ad');
   assert.equal(template.Resources.ApiSecurityGroup.Properties.SecurityGroupIngress[0].SourcePrefixListId.Ref,'CloudFrontPrefixListId');
 });
+test('Learner Lab uses an origin identity with read-only access to the private frontend bucket', () => {
+  const { Resources } = template;
+  assert.equal(Resources.OriginAccess, undefined);
+  assert.equal(Resources.OriginIdentity.Type, 'AWS::CloudFront::CloudFrontOriginAccessIdentity');
+  const origin = Resources.FrontendDistribution.Properties.DistributionConfig.Origins.find(({ Id }) => Id === 'PrivateS3');
+  assert.deepEqual(origin.S3OriginConfig.OriginAccessIdentity, { 'Fn::Sub': 'origin-access-identity/cloudfront/${OriginIdentity}' });
+  assert.equal(origin.OriginAccessControlId, undefined);
+  const grant = Resources.FrontendBucketPolicy.Properties.PolicyDocument.Statement.find(({ Sid }) => Sid === 'CloudFrontOnly');
+  assert.deepEqual(grant.Principal, { CanonicalUser: { 'Fn::GetAtt': ['OriginIdentity', 'S3CanonicalUserId'] } });
+  assert.equal(grant.Action, 's3:GetObject');
+  assert.equal(Resources.FrontendBucket.Properties.PublicAccessBlockConfiguration.BlockPublicPolicy, true);
+});
 test('final deployment separates the persistence hostname from the authenticated chat', () => {
   const { Resources, Outputs } = template;
   assert.equal(Outputs.ApiBase.Value['Fn::If'][1]['Fn::Sub'], 'https://${PersistenceDomain}/api');
