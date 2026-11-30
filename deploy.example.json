@@ -1,0 +1,16 @@
+{
+  "stackName": "reencontra-shamyra",
+  "region": "us-east-1",
+  "profile": "default",
+  "frontendDomain": "www.shamyracarvalho.dunga.web.ufersa.dev.br",
+  "persistenceDomain": "api.shamyracarvalho.dunga.web.ufersa.dev.br",
+  "chatDomain": "chat.shamyracarvalho.dunga.web.ufersa.dev.br",
+  "frontendCertificateArn": "",
+  "chatCertificateArn": "",
+  "existingLambdaRoleName": "LabRole",
+  "existingInstanceProfileName": "LabInstanceProfile",
+  "instanceType": "t3.micro",
+  "geminiModel": "gemini-3.8-flash",
+  "chatProvider": "strands",
+  "bedrockModelId": "amazon.nova-lite-v1:0"
+}
