@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Achados e Perdidos UFERSA</title>
+<meta name="description" content="Aplicativo de achados e perdidos da UFERSA: registre objetos perdidos ou encontrados no campus.">
+<style>
+:root{--verde:#0b6b3a;--verde2:#0e8a4b;--bg:#f4f6f5;--card:#fff;--txt:#1d2b24;--muted:#5d6b64;--borda:#dbe3de;--erro:#c0392b;--perdido:#d35400;--achado:#1e7e34}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+header{background:var(--verde);color:#fff;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:5}
+header h1{font-size:1.1rem;margin:0}
+header button{background:transparent;border:1px solid #fff8;color:#fff;border-radius:8px;padding:6px 10px;cursor:pointer}
+nav{display:flex;gap:4px;background:#fff;border-bottom:1px solid var(--borda);overflow-x:auto}
+nav button{flex:1;min-width:90px;padding:12px 8px;border:0;background:none;font-size:.95rem;color:var(--muted);cursor:pointer;border-bottom:3px solid transparent}
+nav button.ativo{color:var(--verde);border-bottom-color:var(--verde);font-weight:600}
+main{max-width:760px;margin:0 auto;padding:16px}
+.tela{display:none}.tela.ativa{display:block}
+.card{background:var(--card);border:1px solid var(--borda);border-radius:12px;padding:16px;margin-bottom:12px}
+label{display:block;font-weight:600;margin:12px 0 4px;font-size:.9rem}
+input,select,textarea{width:100%;padding:10px;border:1px solid var(--borda);border-radius:8px;font:inherit;background:#fff}
+textarea{min-height:80px;resize:vertical}
+.erro-msg{color:var(--erro);font-size:.8rem;min-height:1em;margin-top:2px}
+input.invalido,select.invalido,textarea.invalido{border-color:var(--erro)}
+.btn{background:var(--verde);color:#fff;border:0;border-radius:8px;padding:11px 16px;font:inherit;font-weight:600;cursor:pointer;margin-top:14px}
+.btn:hover{background:var(--verde2)}
+.btn.sec{background:#e7ece9;color:var(--txt)}
+.filtros{display:flex;gap:8px;margin-bottom:12px}
+.filtros input{flex:2}.filtros select{flex:1}
+.item h3{margin:0 0 6px;font-size:1.05rem}
+.tag{display:inline-block;font-size:.75rem;font-weight:700;padding:3px 8px;border-radius:99px;color:#fff;margin-bottom:6px}
+.tag.perdido{background:var(--perdido)}.tag.encontrado{background:var(--achado)}
+.meta{color:var(--muted);font-size:.85rem;margin:4px 0}
+.acoes{display:flex;gap:8px}.acoes .btn{margin-top:8px;padding:8px 12px;font-size:.85rem}
+.vazio{text-align:center;color:var(--muted);padding:30px}
+.chat-box{height:50vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:8px;background:#fff;border:1px solid var(--borda);border-radius:12px}
+.msg{max-width:80%;padding:9px 12px;border-radius:12px;line-height:1.35;font-size:.95rem}
+.msg.eu{align-self:flex-end;background:var(--verde);color:#fff}
+.msg.bot{align-self:flex-start;background:#e7ece9}
+.chat-form{display:flex;gap:8px;margin-top:8px}.chat-form .btn{margin:0}
+.aviso{font-size:.8rem;color:var(--muted);margin-top:6px}
+footer{text-align:center;color:var(--muted);font-size:.8rem;padding:20px}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🔎 Achados e Perdidos UFERSA</h1>
+  <button id="btnSair" hidden>Sair</button>
+</header>
+
+<nav id="menu" hidden>
+  <button data-tela="lista" class="ativo">Itens</button>
+  <button data-tela="form">Registrar</button>
+  <button data-tela="chat">Assistente</button>
+  <button data-tela="perfil">Perfil</button>
+</nav>
+
+<main>
+  <!-- LOGIN -->
+  <section id="tela-login" class="tela ativa">
+    <div class="card">
+      <h2>Entrar</h2>
+      <p class="meta">Use seu e-mail institucional da UFERSA.</p>
+      <form id="formLogin" novalidate>
+        <label for="loginEmail">E-mail</label>
+        <input id="loginEmail" type="email" placeholder="voce@alunos.ufersa.edu.br">
+        <div class="erro-msg" id="erroLoginEmail"></div>
+        <label for="loginSenha">Senha</label>
+        <input id="loginSenha" type="password" placeholder="mínimo 6 caracteres">
+        <div class="erro-msg" id="erroLoginSenha"></div>
+        <button class="btn" type="submit">Entrar</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- LISTA -->
+  <section id="tela-lista" class="tela">
+    <div class="filtros">
+      <input id="busca" placeholder="Buscar item ou local...">
+      <select id="filtroTipo">
+        <option value="">Todos</option>
+        <option value="perdido">Perdidos</option>
+        <option value="encontrado">Encontrados</option>
+      </select>
+    </div>
+    <div id="listaItens"></div>
+  </section>
+
+  <!-- FORMULÁRIO -->
+  <section id="tela-form" class="tela">
+    <div class="card">
+      <h2 id="tituloForm">Registrar item</h2>
+      <form id="formItem" novalidate>
+        <input type="hidden" id="itemId">
+        <label for="nome">Nome do item</label>
+        <input id="nome" placeholder="Ex.: Garrafa azul">
+        <div class="erro-msg" id="erro-nome"></div>
+
+        <label for="tipo">Tipo</label>
+        <select id="tipo">
+          <option value="">Selecione...</option>
+          <option value="perdido">Perdi este item</option>
+          <option value="encontrado">Encontrei este item</option>
+        </select>
+        <div class="erro-msg" id="erro-tipo"></div>
+
+        <label for="local">Local</label>
+        <input id="local" placeholder="Ex.: Bloco de aulas, Biblioteca, RU">
+        <div class="erro-msg" id="erro-local"></div>
+
+        <label for="data">Data</label>
+        <input id="data" type="date">
+        <div class="erro-msg" id="erro-data"></div>
+
+        <label for="descricao">Descrição</label>
+        <textarea id="descricao" placeholder="Cor, marca, detalhes que ajudem a identificar"></textarea>
+        <div class="erro-msg" id="erro-descricao"></div>
+
+        <button class="btn" type="submit">Salvar</button>
+        <button class="btn sec" type="button" id="btnCancelar">Cancelar</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- CHAT -->
+  <section id="tela-chat" class="tela">
+    <div class="chat-box" id="chatBox"></div>
+    <form class="chat-form" id="formChat">
+      <input id="chatInput" placeholder="Ex.: Perdi uma garrafa azul no bloco de aulas" autocomplete="off">
+      <button class="btn" type="submit">Enviar</button>
+    </form>
+    <p class="aviso" id="chatStatus"></p>
+  </section>
+
+  <!-- PERFIL -->
+  <section id="tela-perfil" class="tela">
+    <div class="card">
+      <h2>Meu perfil</h2>
+      <form id="formPerfil" novalidate>
+        <label for="perfilNome">Nome</label>
+        <input id="perfilNome">
+        <label for="perfilCurso">Curso</label>
+        <input id="perfilCurso">
+        <label>E-mail</label>
+        <input id="perfilEmail" disabled>
+        <button class="btn" type="submit">Salvar perfil</button>
+      </form>
+    </div>
+  </section>
+</main>
+
+<footer>UFERSA · Desenvolvimento Web Mobile · 2026.2</footer>
+
+<script>
+/* ==== CONFIGURAÇÃO ====
+   Preencha quando os recursos AWS estiverem prontos.
+   Enquanto estiverem vazios, o app usa armazenamento local do navegador. */
+const CONFIG = {
+  API_URL: "",      // ex.: "https://api.SEUNOME.NOMEGRUPO.web.ufersa.dev.br"
+  CHAT_WS_URL: ""   // ex.: "wss://chat.SEUNOME.NOMEGRUPO.web.ufersa.dev.br"
+};
+
+const $ = s => document.querySelector(s);
+const store = {
+  get(k, d){ try{ return JSON.parse(localStorage.getItem(k)) ?? d }catch{ return d } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)) }catch{} }
+};
+let usuario = store.get("usuario", null);
+
+/* ---------- Navegação ---------- */
+function mostrar(tela){
+  document.querySelectorAll(".tela").forEach(t => t.classList.remove("ativa"));
+  $("#tela-" + tela).classList.add("ativa");
+  document.querySelectorAll("#menu button").forEach(b => b.classList.toggle("ativo", b.dataset.tela === tela));
+  if (tela === "lista") renderLista();
+  if (tela === "perfil") carregarPerfil();
+}
+document.querySelectorAll("#menu button").forEach(b => b.onclick = () => {
+  if (b.dataset.tela === "form") limparForm();
+  mostrar(b.dataset.tela);
+});
+
+function entrouNoApp(){
+  $("#menu").hidden = false; $("#btnSair").hidden = false;
+  mostrar("lista");
+}
+
+/* ---------- Login (validação de e-mail institucional) ---------- */
+$("#formLogin").onsubmit = e => {
+  e.preventDefault();
+  const email = $("#loginEmail").value.trim().toLowerCase();
+  const senha = $("#loginSenha").value;
+  let ok = true;
+  if (!/^[^@\s]+@([a-z]+\.)?ufersa\.edu\.br$/.test(email)) {
+    $("#erroLoginEmail").textContent = "Use um e-mail @ufersa.edu.br ou @alunos.ufersa.edu.br"; ok = false;
+  } else $("#erroLoginEmail").textContent = "";
+  if (senha.length < 6) { $("#erroLoginSenha").textContent = "A senha precisa ter pelo menos 6 caracteres"; ok = false; }
+  else $("#erroLoginSenha").textContent = "";
+  if (!ok) return;
+  usuario = { email, nome: email.split("@")[0], curso: "" };
+  store.set("usuario", usuario);
+  entrouNoApp();
+};
+$("#btnSair").onclick = () => { store.set("usuario", null); location.reload(); };
+
+/* ---------- Dados dos itens (API ou local) ---------- */
+const api = {
+  async listar(){
+    if (CONFIG.API_URL) return (await fetch(CONFIG.API_URL + "/items")).json();
+    return store.get("itens", exemplos());
+  },
+  async salvar(item){
+    if (CONFIG.API_URL) {
+      const metodo = item.id ? "PUT" : "POST";
+      const url = CONFIG.API_URL + "/items" + (item.id ? "/" + item.id : "");
+      return (await fetch(url, { method: metodo, headers:{ "Content-Type":"application/json" }, body: JSON.stringify(item) })).json();
+    }
+    const itens = store.get("itens", exemplos());
+    if (item.id) itens[itens.findIndex(i => i.id === item.id)] = item;
+    else { item.id = Date.now().toString(36); itens.unshift(item); }
+    store.set("itens", itens); return item;
+  },
+  async excluir(id){
+    if (CONFIG.API_URL) return fetch(CONFIG.API_URL + "/items/" + id, { method: "DELETE" });
+    store.set("itens", store.get("itens", exemplos()).filter(i => i.id !== id));
+  }
+};
+function exemplos(){
+  return [
+    { id:"ex1", nome:"Garrafa térmica azul", tipo:"encontrado", local:"Bloco de aulas", data:"2026-11-28", descricao:"Garrafa azul com adesivo da UFERSA.", autor:"exemplo@ufersa.edu.br" },
+    { id:"ex2", nome:"Carteirinha estudantil", tipo:"perdido", local:"Restaurante Universitário", data:"2026-11-27", descricao:"Carteirinha em nome de Maria.", autor:"exemplo@ufersa.edu.br" }
+  ];
+}
+
+/* ---------- Lista ---------- */
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+async function renderLista(){
+  const itens = await api.listar();
+  const q = $("#busca").value.toLowerCase(), tipo = $("#filtroTipo").value;
+  const filtrados = itens.filter(i =>
+    (!tipo || i.tipo === tipo) &&
+    (!q || (i.nome + " " + i.local + " " + i.descricao).toLowerCase().includes(q)));
+  $("#listaItens").innerHTML = filtrados.length ? filtrados.map(i => `
+    <div class="card item">
+      <span class="tag ${i.tipo}">${i.tipo === "perdido" ? "PERDIDO" : "ENCONTRADO"}</span>
+      <h3>${esc(i.nome)}</h3>
+      <p class="meta">📍 ${esc(i.local)} · 📅 ${esc(i.data.split("-").reverse().join("/"))}</p>
+      <p>${esc(i.descricao)}</p>
+      ${i.autor === usuario?.email ? `<div class="acoes">
+        <button class="btn sec" onclick="editar('${i.id}')">Editar</button>
+        <button class="btn sec" onclick="remover('${i.id}')">Excluir</button></div>` : ""}
+    </div>`).join("") : `<div class="vazio">Nenhum item encontrado.</div>`;
+}
+$("#busca").oninput = renderLista;
+$("#filtroTipo").onchange = renderLista;
+
+/* ---------- Formulário com validação ---------- */
+const campos = ["nome","tipo","local","data","descricao"];
+function limparForm(){
+  $("#formItem").reset(); $("#itemId").value = ""; $("#tituloForm").textContent = "Registrar item";
+  campos.forEach(c => { $("#" + c).classList.remove("invalido"); $("#erro-" + c).textContent = ""; });
+}
+async function editar(id){
+  const item = (await api.listar()).find(i => i.id === id);
+  limparForm(); $("#tituloForm").textContent = "Editar item"; $("#itemId").value = id;
+  campos.forEach(c => $("#" + c).value = item[c]);
+  mostrar("form");
+}
+async function remover(id){
+  if (confirm("Excluir este item?")) { await api.excluir(id); renderLista(); }
+}
+function validar(){
+  const v = Object.fromEntries(campos.map(c => [c, $("#" + c).value.trim()]));
+  const erros = {};
+  if (v.nome.length < 3) erros.nome = "Informe o nome do item (mín. 3 letras)";
+  if (!v.tipo) erros.tipo = "Escolha se o item foi perdido ou encontrado";
+  if (v.local.length < 3) erros.local = "Informe onde foi perdido/encontrado";
+  if (!v.data) erros.data = "Informe a data";
+  else if (v.data > new Date().toISOString().slice(0,10)) erros.data = "A data não pode estar no futuro";
+  if (v.descricao.length < 10) erros.descricao = "Descreva o item (mín. 10 caracteres)";
+  campos.forEach(c => { $("#" + c).classList.toggle("invalido", !!erros[c]); $("#erro-" + c).textContent = erros[c] || ""; });
+  return Object.keys(erros).length ? null : v;
+}
+$("#formItem").onsubmit = async e => {
+  e.preventDefault();
+  const dados = validar(); if (!dados) return;
+  const id = $("#itemId").value;
+  await api.salvar({ ...dados, id: id || undefined, autor: usuario.email });
+  limparForm(); mostrar("lista");
+};
+$("#btnCancelar").onclick = () => { limparForm(); mostrar("lista"); };
+
+/* ---------- Perfil ---------- */
+function carregarPerfil(){
+  $("#perfilNome").value = usuario.nome; $("#perfilCurso").value = usuario.curso || ""; $("#perfilEmail").value = usuario.email;
+}
+$("#formPerfil").onsubmit = e => {
+  e.preventDefault();
+  usuario.nome = $("#perfilNome").value.trim(); usuario.curso = $("#perfilCurso").value.trim();
+  store.set("usuario", usuario); alert("Perfil salvo!");
+};
+
+/* ---------- Assistente ---------- */
+let ws = null;
+function addMsg(texto, quem){
+  const d = document.createElement("div"); d.className = "msg " + quem; d.textContent = texto;
+  $("#chatBox").appendChild(d); $("#chatBox").scrollTop = 1e9;
+}
+if (CONFIG.CHAT_WS_URL) {
+  ws = new WebSocket(CONFIG.CHAT_WS_URL);
+  ws.onopen = () => $("#chatStatus").textContent = "Conectado ao assistente.";
+  ws.onmessage = ev => addMsg(ev.data, "bot");
+  ws.onclose = () => $("#chatStatus").textContent = "Conexão encerrada.";
+} else {
+  $("#chatStatus").textContent = "Assistente local (versão de demonstração, sem servidor).";
+}
+const memoria = [];
+function respostaLocal(txt){
+  const t = txt.toLowerCase();
+  const m = t.match(/perdi (?:uma|um|minha|meu|o|a)?\s*(.+?)\s+(?:no|na|em|nos|nas)\s+(.+?)[.!]?$/);
+  if (m) { memoria.push({ item: m[1], local: m[2] }); return `Anotado: você perdeu ${m[1]} em ${m[2]}. Registre na aba "Registrar" para outras pessoas verem.`; }
+  if (/onde (eu )?(disse|falei)|onde perdi/.test(t)) {
+    const u = memoria.at(-1);
+    return u ? `Você disse que perdeu ${u.item} em ${u.local}.` : "Você ainda não me disse onde perdeu algo.";
+  }
+  if (/que horas|hora/.test(t)) return "Agora são " + new Date().toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" }) + " (horário de Brasília).";
+  if (/^(oi|olá|ola|bom dia|boa tarde|boa noite)/.test(t)) return "Olá! Sou o assistente de Achados e Perdidos da UFERSA. Me conte o que você perdeu e onde.";
+  return "Posso ajudar a lembrar o que você perdeu e onde. Ex.: \"Perdi uma garrafa azul no bloco de aulas\".";
+}
+$("#formChat").onsubmit = e => {
+  e.preventDefault();
+  const txt = $("#chatInput").value.trim(); if (!txt) return;
+  addMsg(txt, "eu"); $("#chatInput").value = "";
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ message: txt }));
+  else setTimeout(() => addMsg(respostaLocal(txt), "bot"), 300);
+};
+addMsg("Olá! Sou o assistente de Achados e Perdidos da UFERSA. Como posso ajudar?", "bot");
+
+if (usuario) entrouNoApp();
+</script>
+</body>
+</html>
