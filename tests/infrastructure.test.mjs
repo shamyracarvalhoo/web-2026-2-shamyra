@@ -5,7 +5,13 @@ function refs(value, found = new Set()) {
   if (!value || typeof value !== 'object') return found;
   if (typeof value.Ref === 'string') found.add(value.Ref);
   if (value['Fn::GetAtt']) found.add(value['Fn::GetAtt'][0]);
-  if (typeof value['Fn::Sub'] === 'string') for (const match of value['Fn::Sub'].matchAll(/\$\{([^}]+)\}/g)) found.add(match[1].split('.')[0]);
+  const substitution = value['Fn::Sub'];
+  const [pattern, values] = Array.isArray(substitution) ? substitution : [substitution, {}];
+  if (typeof pattern === 'string') {
+    for (const match of pattern.matchAll(/\$\{([^}]+)\}/g)) {
+      if (!Object.hasOwn(values, match[1])) found.add(match[1].split('.')[0]);
+    }
+  }
   for (const child of Object.values(value)) refs(child, found);
   return found;
 }
@@ -32,35 +38,30 @@ test('WebSocket is authenticated on connect and sends chat through $default', ()
   assert.equal(template.Resources.DefaultRoute.Properties.RouteKey, '$default');
   assert.equal(template.Resources.ConnectAuthorizer.Properties.AuthorizerType, 'REQUEST');
   assert.equal(template.Resources.Stage.Properties.DefaultRouteSettings.DataTraceEnabled, false);
-  assert.equal(template.Resources.FrontendBucket.Properties.PublicAccessBlockConfiguration.BlockPublicPolicy, true);
+  assert.equal(template.Resources.PhotosBucket.Properties.PublicAccessBlockConfiguration.BlockPublicPolicy, true);
 });
-test('Learner Lab deployment reuses existing roles and keeps HTTP API caching disabled',()=>{
+test('Learner Lab deployment reuses roles and only accepts application traffic from the load balancer',()=>{
   assert.equal(template.Parameters.ExistingLambdaRoleName.Default,'LabRole');
   assert.equal(template.Parameters.ExistingInstanceProfileName.Default,'LabInstanceProfile');
   assert.equal(template.Resources.HandlerRole.Condition,'CreateRoles');
   assert.equal(template.Resources.AuthorizerRole.Condition,'CreateRoles');
-  const behavior=template.Resources.FrontendDistribution.Properties.DistributionConfig.CacheBehaviors[0];
-  assert.equal(behavior.PathPattern,'/api/*');
-  assert.equal(behavior.CachePolicyId,'4135ea2d-6df8-44a3-9df3-4b5a84be39ad');
-  assert.equal(template.Resources.ApiSecurityGroup.Properties.SecurityGroupIngress[0].SourcePrefixListId.Ref,'CloudFrontPrefixListId');
+  assert.equal(template.Resources.ApiSecurityGroup.Properties.SecurityGroupIngress[0].SourceSecurityGroupId.Ref,'BalancerSecurityGroup');
 });
-test('Learner Lab uses an origin identity with read-only access to the private frontend bucket', () => {
+test('Learner Lab uses a TLS listener and no CloudFront resources', () => {
   const { Resources } = template;
-  assert.equal(Resources.OriginAccess, undefined);
-  assert.equal(Resources.OriginIdentity.Type, 'AWS::CloudFront::CloudFrontOriginAccessIdentity');
-  const origin = Resources.FrontendDistribution.Properties.DistributionConfig.Origins.find(({ Id }) => Id === 'PrivateS3');
-  assert.deepEqual(origin.S3OriginConfig.OriginAccessIdentity, { 'Fn::Sub': 'origin-access-identity/cloudfront/${OriginIdentity}' });
-  assert.equal(origin.OriginAccessControlId, undefined);
-  const grant = Resources.FrontendBucketPolicy.Properties.PolicyDocument.Statement.find(({ Sid }) => Sid === 'CloudFrontOnly');
-  assert.deepEqual(grant.Principal, { CanonicalUser: { 'Fn::GetAtt': ['OriginIdentity', 'S3CanonicalUserId'] } });
-  assert.equal(grant.Action, 's3:GetObject');
-  assert.equal(Resources.FrontendBucket.Properties.PublicAccessBlockConfiguration.BlockPublicPolicy, true);
+  assert.equal(Object.values(Resources).some(({ Type }) => Type.startsWith('AWS::CloudFront::')), false);
+  assert.equal(Resources.SiteHttps.Properties.Certificates[0].CertificateArn.Ref, 'FrontendCertificateArn');
+  assert.equal(Resources.SiteHttps.Properties.Port, 443);
+  assert.equal(Resources.SiteHttp.Properties.DefaultActions[0]['Fn::If'][1].Type, 'redirect');
+  assert.equal(Resources.SiteTargets.Properties.HealthCheckPath, '/api/health');
+  assert.deepEqual(Resources.SiteBalancer.Properties.Subnets, [{ Ref: 'Subnet' }, { Ref: 'SecondSubnet' }]);
 });
 test('final deployment separates the persistence hostname from the authenticated chat', () => {
   const { Resources, Outputs } = template;
   assert.equal(Outputs.ApiBase.Value['Fn::If'][1]['Fn::Sub'], 'https://${PersistenceDomain}/api');
   assert.equal(Outputs.WebSocketUrl.Value['Fn::If'][1]['Fn::Sub'], 'wss://${ApiDomain}');
-  assert.equal(Resources.PersistenceCors.Properties.ResponseHeadersPolicyConfig.CorsConfig.AccessControlAllowOrigins.Items[0]['Fn::Sub'], 'https://${FrontendDomain}');
+  assert.equal(Resources.ApiInstance.Properties.UserData['Fn::Base64']['Fn::Sub'][1].SiteOrigin['Fn::If'][1]['Fn::Sub'], 'https://${FrontendDomain}');
+  assert.deepEqual(Outputs.SiteDnsTarget.Value, { 'Fn::GetAtt': ['SiteBalancer', 'DNSName'] });
   assert.equal(Resources.HandlerFunction.Properties.Environment.Variables.STRANDS_FUNCTION_NAME['Fn::If'][1].Ref, 'StrandsFunction');
   assert.equal(Resources.StrandsFunction.Properties.Environment.Variables.CHAT_SESSIONS_BUCKET.Ref, 'ChatSessionsBucket');
   assert.equal(Resources.ChatSessionsBucket.Properties.PublicAccessBlockConfiguration.BlockPublicPolicy, true);

@@ -3,11 +3,19 @@ import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import { awsStore } from './aws-store.mjs';
 import { awsPhotos } from './photos.mjs';
 import { createService } from './service.mjs';
-import { api, json } from './http.mjs';
+import { api } from './http.mjs';
 import { AppError } from './domain.mjs';
-if (!process.env.USER_POOL_ID || !process.env.CLIENT_ID || !process.env.ORIGIN_TOKEN) throw new Error('Production authentication settings are required.');
+import { createSite, setApiCors } from './site.mjs';
+if (!process.env.USER_POOL_ID || !process.env.CLIENT_ID || !process.env.FRONTEND_ORIGIN) throw new Error('Production authentication settings are required.');
 const verifier = CognitoJwtVerifier.create({ userPoolId: process.env.USER_POOL_ID, clientId: process.env.CLIENT_ID, tokenUse: 'access' });
 const service = createService(awsStore(), awsPhotos());
+const site = createSite('/app/site', {
+  demoMode: false,
+  apiBase: process.env.PERSISTENCE_BASE || '/api',
+  cognitoDomain: process.env.COGNITO_DOMAIN,
+  clientId: process.env.CLIENT_ID,
+  websocketUrl: process.env.WEBSOCKET_URL,
+});
 const identities = new Map();
 async function authenticate(req) {
   const token = req.headers.authorization;
@@ -29,7 +37,9 @@ async function authenticate(req) {
   } catch { throw new AppError(401, 'Sua sessão expirou. Entre novamente.'); }
 }
 createServer((req, res) => {
-  if (req.headers['x-origin-token'] !== process.env.ORIGIN_TOKEN) { json(res, 403, { error: 'Origem não autorizada.' }); return; }
+  const pathname = new URL(req.url, 'http://localhost').pathname;
+  if (!pathname.startsWith('/api/')) { void site(req, res, pathname); return; }
+  setApiCors(req, res, process.env.FRONTEND_ORIGIN);
   if (req.method === 'OPTIONS') { res.writeHead(204, { 'Cache-Control': 'no-store' }); res.end(); return; }
-  api(req, res, { service, authenticate });
+  void api(req, res, { service, authenticate });
 }).listen(8080, '0.0.0.0', () => console.log('API listening on 8080'));

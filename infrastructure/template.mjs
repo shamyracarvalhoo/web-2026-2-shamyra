@@ -7,11 +7,10 @@ template.Description='Reencontra UFERSA: EC2 API, DynamoDB, private photos, Cogn
 Object.assign(template.Parameters,{
   ExistingLambdaRoleName:{Type:'String',Default:'LabRole'},
   ExistingInstanceProfileName:{Type:'String',Default:'LabInstanceProfile'},
-  CloudFrontPrefixListId:{Type:'String'},
   ApiCodeKey:{Type:'String'},
+  FrontendCodeKey:{Type:'String'},
   AmiId:{Type:'AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>',Default:'/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64'},
   InstanceType:{Type:'String',Default:'t3.micro',AllowedValues:['t3.micro','t3.small']},
-  FallbackFrontendUrl:{Type:'String',Default:'http://localhost:5181/'},
   StrandsCodeKey:{Type:'String',Default:''},
   BedrockModelId:{Type:'String',Default:'amazon.nova-lite-v1:0'},
   PersistenceDomain:{Type:'String',Default:''},
@@ -20,14 +19,23 @@ template.Conditions.HasExistingRole={'Fn::Not':[{'Fn::Equals':[ref('ExistingLamb
 template.Conditions.CreateRoles={'Fn::Equals':[ref('ExistingLambdaRoleName'),'']};
 template.Conditions.CreateProfile={'Fn::Equals':[ref('ExistingInstanceProfileName'),'']};
 template.Conditions.HasStrands={'Fn::Not':[{'Fn::Equals':[ref('StrandsCodeKey'),'']}]};
+template.Conditions.HasGemini={'Fn::Equals':[ref('StrandsCodeKey'),'']};
 template.Conditions.CreateStrandsRole={'Fn::And':[{Condition:'HasStrands'},{Condition:'CreateRoles'}]};
 template.Conditions.HasPersistenceDomain={'Fn::Not':[{'Fn::Equals':[ref('PersistenceDomain'),'']}]};
 const r=template.Resources;
+for(const name of ['FrontendBucket','OriginAccess','ResponseHeaders','FrontendDistribution','FrontendBucketPolicy']) delete r[name];
+for(const name of ['CloudFrontDomain','DistributionId','FrontendBucket']) delete template.Outputs[name];
 for(const name of ['AuthorizerRole','HandlerRole'])r[name].Condition='CreateRoles';
 r.AuthorizerFunction.Properties.Role=iff('HasExistingRole',sub('arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ExistingLambdaRoleName}'),att('AuthorizerRole','Arn'));
 r.HandlerFunction.Properties.Role=iff('HasExistingRole',sub('arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ExistingLambdaRoleName}'),att('HandlerRole','Arn'));
 r.HandlerFunction.Properties.Environment.Variables.STRANDS_FUNCTION_NAME=iff('HasStrands',ref('StrandsFunction'));
-r.HandlerRole.Properties.Policies[0].PolicyDocument.Statement.push(iff('HasStrands',{
+r.GeminiSecret.Condition='HasGemini';
+template.Outputs.GeminiSecretArn.Condition='HasGemini';
+r.HandlerFunction.Properties.Environment.Variables.GEMINI_SECRET_ARN=iff('HasGemini',ref('GeminiSecret'));
+const handlerPermissions=r.HandlerRole.Properties.Policies[0].PolicyDocument.Statement;
+const geminiPermission=handlerPermissions.findIndex(({Action})=>Action==='secretsmanager:GetSecretValue');
+handlerPermissions[geminiPermission]=iff('HasGemini',handlerPermissions[geminiPermission]);
+handlerPermissions.push(iff('HasStrands',{
   Effect:'Allow',Action:'lambda:InvokeFunction',Resource:att('StrandsFunction','Arn'),
 }));
 r.ChatSessionsBucket=res('AWS::S3::Bucket',{
@@ -49,10 +57,11 @@ r.StrandsFunction=res('AWS::Lambda::Function',{
   Code:{S3Bucket:ref('CodeBucket'),S3Key:ref('StrandsCodeKey')},
   Environment:{Variables:{CHAT_SESSIONS_BUCKET:ref('ChatSessionsBucket'),BEDROCK_MODEL_ID:ref('BedrockModelId')}},
 },{Condition:'HasStrands'});
-// The Cognito client must not depend on CloudFront: CloudFront's API origin depends on EC2 and this client.
-r.UserPoolClient.Properties.CallbackURLs=['http://localhost:5180/',iff('HasFrontendDomain',sub('https://${FrontendDomain}/'),ref('FallbackFrontendUrl'))];
+const frontendOrigin=iff('HasFrontendDomain',sub('https://${FrontendDomain}'),'http://localhost:5180');
+const apiBase=iff('HasPersistenceDomain',sub('https://${PersistenceDomain}/api'),'/api');
+r.UserPoolClient.Properties.CallbackURLs=['http://localhost:5180/',iff('HasFrontendDomain',sub('https://${FrontendDomain}/'))];
 r.UserPoolClient.Properties.LogoutURLs=structuredClone(r.UserPoolClient.Properties.CallbackURLs);
-r.AuthorizerFunction.Properties.Environment.Variables.ALLOWED_ORIGINS={'Fn::Join':[',',[sub('https://${FrontendDistribution.DomainName}'),'http://localhost:5180',iff('HasFrontendDomain',sub('https://${FrontendDomain}'))]]};
+r.AuthorizerFunction.Properties.Environment.Variables.ALLOWED_ORIGINS={'Fn::Join':[',',['http://localhost:5180',iff('HasFrontendDomain',sub('https://${FrontendDomain}'))]]};
 r.AdminGroup=res('AWS::Cognito::UserPoolGroup',{UserPoolId:ref('UserPool'),GroupName:'Administradores',Description:'Administradores e moderadores da plataforma'});
 r.DataTable=res('AWS::DynamoDB::Table',{
   BillingMode:'PAY_PER_REQUEST',AttributeDefinitions:[{AttributeName:'pk',AttributeType:'S'},{AttributeName:'kind',AttributeType:'S'},{AttributeName:'createdAt',AttributeType:'S'}],
@@ -61,28 +70,32 @@ r.DataTable=res('AWS::DynamoDB::Table',{
 r.PhotosBucket=res('AWS::S3::Bucket',{
   PublicAccessBlockConfiguration:{BlockPublicAcls:true,BlockPublicPolicy:true,IgnorePublicAcls:true,RestrictPublicBuckets:true},
   BucketEncryption:{ServerSideEncryptionConfiguration:[{ServerSideEncryptionByDefault:{SSEAlgorithm:'AES256'}}]},
-  CorsConfiguration:{CorsRules:[{AllowedMethods:['PUT','GET','HEAD'],AllowedOrigins:['http://localhost:5180',iff('HasFrontendDomain',sub('https://${FrontendDomain}'),{'Fn::Join':['',['https://',{'Fn::Select':[2,{'Fn::Split':['/',ref('FallbackFrontendUrl')]}]}]]})],AllowedHeaders:['*'],MaxAge:300}]},
+  CorsConfiguration:{CorsRules:[{AllowedMethods:['PUT','GET','HEAD'],AllowedOrigins:['http://localhost:5180',iff('HasFrontendDomain',sub('https://${FrontendDomain}'))],AllowedHeaders:['*'],MaxAge:300}]},
 },{DeletionPolicy:'Retain',UpdateReplacePolicy:'Retain'});
-// Refer to the configured origin, not to CloudFront, to keep the EC2 dependency graph acyclic.
-r.OriginSecret=res('AWS::SecretsManager::Secret',{GenerateSecretString:{SecretStringTemplate:'{}',GenerateStringKey:'token',PasswordLength:48,ExcludePunctuation:true},Description:'CloudFront-to-EC2 origin shared token'});
 r.Vpc=res('AWS::EC2::VPC',{CidrBlock:'10.42.0.0/16',EnableDnsSupport:true,EnableDnsHostnames:true});
 r.Gateway=res('AWS::EC2::InternetGateway',{});
 r.GatewayAttachment=res('AWS::EC2::VPCGatewayAttachment',{VpcId:ref('Vpc'),InternetGatewayId:ref('Gateway')});
 r.Subnet=res('AWS::EC2::Subnet',{VpcId:ref('Vpc'),CidrBlock:'10.42.1.0/24',MapPublicIpOnLaunch:true,AvailabilityZone:{'Fn::Select':[0,{'Fn::GetAZs':''}]}});
+r.SecondSubnet=res('AWS::EC2::Subnet',{VpcId:ref('Vpc'),CidrBlock:'10.42.2.0/24',AvailabilityZone:{'Fn::Select':[1,{'Fn::GetAZs':''}]}});
 r.RouteTable=res('AWS::EC2::RouteTable',{VpcId:ref('Vpc')});
 r.PublicRoute=res('AWS::EC2::Route',{RouteTableId:ref('RouteTable'),DestinationCidrBlock:'0.0.0.0/0',GatewayId:ref('Gateway')},{DependsOn:'GatewayAttachment'});
 r.RouteAssociation=res('AWS::EC2::SubnetRouteTableAssociation',{SubnetId:ref('Subnet'),RouteTableId:ref('RouteTable')});
-r.ApiSecurityGroup=res('AWS::EC2::SecurityGroup',{VpcId:ref('Vpc'),GroupDescription:'Only CloudFront origin-facing nodes; no inbound SSH',SecurityGroupIngress:[{IpProtocol:'tcp',FromPort:8080,ToPort:8080,SourcePrefixListId:ref('CloudFrontPrefixListId')}]});
+r.SecondRouteAssociation=res('AWS::EC2::SubnetRouteTableAssociation',{SubnetId:ref('SecondSubnet'),RouteTableId:ref('RouteTable')});
+r.BalancerSecurityGroup=res('AWS::EC2::SecurityGroup',{VpcId:ref('Vpc'),GroupDescription:'Public HTTP and HTTPS for the site and persistence API',SecurityGroupIngress:[
+  {IpProtocol:'tcp',FromPort:80,ToPort:80,CidrIp:'0.0.0.0/0'},
+  iff('HasFrontendDomain',{IpProtocol:'tcp',FromPort:443,ToPort:443,CidrIp:'0.0.0.0/0'}),
+]});
+r.ApiSecurityGroup=res('AWS::EC2::SecurityGroup',{VpcId:ref('Vpc'),GroupDescription:'Application port reachable only from the load balancer',SecurityGroupIngress:[{IpProtocol:'tcp',FromPort:8080,ToPort:8080,SourceSecurityGroupId:ref('BalancerSecurityGroup')}]});
 r.Ec2Role=res('AWS::IAM::Role',{AssumeRolePolicyDocument:{Version:'2012-10-17',Statement:[{Effect:'Allow',Principal:{Service:'ec2.amazonaws.com'},Action:'sts:AssumeRole'}]},ManagedPolicyArns:[sub('arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore')],Policies:[{PolicyName:'reencontra-api',PolicyDocument:{Version:'2012-10-17',Statement:[
   {Effect:'Allow',Action:['dynamodb:GetItem','dynamodb:Query','dynamodb:PutItem','dynamodb:DeleteItem','dynamodb:UpdateItem','dynamodb:ConditionCheckItem'],Resource:[att('DataTable','Arn'),sub('${DataTable.Arn}/index/*')]},
   {Effect:'Allow',Action:['s3:GetObject','s3:PutObject'],Resource:sub('${PhotosBucket.Arn}/objects/*')},
-  {Effect:'Allow',Action:'s3:GetObject',Resource:sub('arn:${AWS::Partition}:s3:::${CodeBucket}/${ApiCodeKey}')},
-  {Effect:'Allow',Action:'secretsmanager:GetSecretValue',Resource:ref('OriginSecret')},
+  {Effect:'Allow',Action:'s3:GetObject',Resource:[sub('arn:${AWS::Partition}:s3:::${CodeBucket}/${ApiCodeKey}'),sub('arn:${AWS::Partition}:s3:::${CodeBucket}/${FrontendCodeKey}')]},
 ]}}]},{Condition:'CreateProfile'});
 r.Ec2Profile=res('AWS::IAM::InstanceProfile',{Roles:[ref('Ec2Role')]},{Condition:'CreateProfile'});
 const userdata=`#!/bin/bash
 set -eu
-dnf install -y docker jq
+dnf install -y docker unzip
+command -v aws >/dev/null || dnf install -y awscli2
 systemctl enable --now docker
 mkdir -p /opt/reencontra
 chmod 755 /opt/reencontra
@@ -91,7 +104,13 @@ cat > /opt/reencontra/start.sh <<'SCRIPT'
 set -eu
 aws s3 cp s3://\${CodeBucket}/\${ApiCodeKey} /opt/reencontra/api.cjs --region \${AWS::Region}
 chmod 644 /opt/reencontra/api.cjs
-TOKEN=$(aws secretsmanager get-secret-value --secret-id '\${OriginSecret}' --region '\${AWS::Region}' --query SecretString --output text | jq -r .token)
+aws s3 cp s3://\${CodeBucket}/\${FrontendCodeKey} /opt/reencontra/site.zip --region \${AWS::Region}
+rm -rf /opt/reencontra/site.next
+install -d -m 755 /opt/reencontra/site.next
+unzip -oq /opt/reencontra/site.zip -d /opt/reencontra/site.next
+chmod -R a+rX /opt/reencontra/site.next
+rm -rf /opt/reencontra/site
+mv /opt/reencontra/site.next /opt/reencontra/site
 umask 077
 cat > /opt/reencontra/runtime.env <<ENV
 AWS_REGION=\${AWS::Region}
@@ -100,12 +119,14 @@ CLIENT_ID=\${UserPoolClient}
 COGNITO_DOMAIN=https://\${UserPoolDomain}.auth.\${AWS::Region}.amazoncognito.com
 DATA_TABLE=\${DataTable}
 PHOTOS_BUCKET=\${PhotosBucket}
-ORIGIN_TOKEN=$TOKEN
+FRONTEND_ORIGIN=\${SiteOrigin}
+PERSISTENCE_BASE=\${PersistenceBase}
+WEBSOCKET_URL=\${ChatUrl}
 ENV
 docker rm -f reencontra-api 2>/dev/null || true
-docker run -d --name reencontra-api --network host --restart unless-stopped --user 1000:1000 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --env-file /opt/reencontra/runtime.env -v /opt/reencontra/api.cjs:/app/api.cjs:ro public.ecr.aws/docker/library/node:22-alpine node /app/api.cjs
+docker run -d --name reencontra-api --network host --restart unless-stopped --user 1000:1000 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --env-file /opt/reencontra/runtime.env -v /opt/reencontra/api.cjs:/app/api.cjs:ro -v /opt/reencontra/site:/app/site:ro public.ecr.aws/docker/library/node:22-alpine node /app/api.cjs
 for attempt in $(seq 1 15); do
-  if curl -fsS -H "X-Origin-Token: $TOKEN" http://127.0.0.1:8080/api/health; then exit 0; fi
+  if curl -fsS http://127.0.0.1:8080/api/health; then exit 0; fi
   sleep 2
 done
 exit 1
@@ -133,37 +154,27 @@ r.ApiInstance=res('AWS::EC2::Instance',{
   IamInstanceProfile:iff('CreateProfile',ref('Ec2Profile'),ref('ExistingInstanceProfileName')),
   MetadataOptions:{HttpTokens:'required',HttpEndpoint:'enabled'},
   BlockDeviceMappings:[{DeviceName:'/dev/xvda',Ebs:{VolumeSize:8,VolumeType:'gp3',Encrypted:true,DeleteOnTermination:true}}],
-  UserData:{'Fn::Base64':sub(userdata)},Tags:[{Key:'Name',Value:sub('${AWS::StackName}-api')}],
+  UserData:{'Fn::Base64':{'Fn::Sub':[userdata,{SiteOrigin:frontendOrigin,PersistenceBase:apiBase,ChatUrl:template.Outputs.WebSocketUrl.Value}]}},Tags:[{Key:'Name',Value:sub('${AWS::StackName}-app')}],
 },{DependsOn:['PublicRoute','RouteAssociation']});
-r.ApiAddress=res('AWS::EC2::EIP',{Domain:'vpc',InstanceId:ref('ApiInstance')},{DependsOn:'GatewayAttachment'});
-const distribution=r.FrontendDistribution.Properties.DistributionConfig;
-// The Learner Lab blocks CreateOriginAccessControl. The static S3 origin uses read-only OAI instead.
-delete r.OriginAccess;
-r.OriginIdentity=res('AWS::CloudFront::CloudFrontOriginAccessIdentity',{
-  CloudFrontOriginAccessIdentityConfig:{Comment:sub('${AWS::StackName} static frontend')},
+r.SiteBalancer=res('AWS::ElasticLoadBalancingV2::LoadBalancer',{
+  Type:'application',Scheme:'internet-facing',Subnets:[ref('Subnet'),ref('SecondSubnet')],SecurityGroups:[ref('BalancerSecurityGroup')],
+},{DependsOn:['PublicRoute','RouteAssociation','SecondRouteAssociation']});
+r.SiteTargets=res('AWS::ElasticLoadBalancingV2::TargetGroup',{
+  VpcId:ref('Vpc'),Protocol:'HTTP',Port:8080,TargetType:'instance',HealthCheckPath:'/api/health',Targets:[{Id:ref('ApiInstance')}],
 });
-const staticOrigin=distribution.Origins.find(({Id})=>Id==='PrivateS3');
-delete staticOrigin.OriginAccessControlId;
-staticOrigin.S3OriginConfig.OriginAccessIdentity=sub('origin-access-identity/cloudfront/${OriginIdentity}');
-const staticAccess=r.FrontendBucketPolicy.Properties.PolicyDocument.Statement.find(({Sid})=>Sid==='CloudFrontOnly');
-staticAccess.Principal={CanonicalUser:att('OriginIdentity','S3CanonicalUserId')};
-delete staticAccess.Condition;
-distribution.Aliases=iff('HasFrontendDomain',[ref('FrontendDomain'),iff('HasPersistenceDomain',ref('PersistenceDomain'))],[]);
-distribution.Origins.push({Id:'Ec2Api',DomainName:att('ApiInstance','PublicDnsName'),CustomOriginConfig:{HTTPPort:8080,OriginProtocolPolicy:'http-only',OriginReadTimeout:30},OriginCustomHeaders:[{HeaderName:'X-Origin-Token',HeaderValue:sub('{{resolve:secretsmanager:${OriginSecret}:SecretString:token}}')}]});
-// The EIP is attached before CloudFront resolves the instance hostname.
-r.FrontendDistribution.DependsOn='ApiAddress';
-distribution.CacheBehaviors=[{PathPattern:'/api/*',TargetOriginId:'Ec2Api',ViewerProtocolPolicy:'https-only',AllowedMethods:['GET','HEAD','OPTIONS','PUT','POST','PATCH','DELETE'],CachedMethods:['GET','HEAD'],CachePolicyId:'4135ea2d-6df8-44a3-9df3-4b5a84be39ad',OriginRequestPolicyId:'b689b0a8-53d0-40ab-baf2-68738e2966ac',Compress:true}];
-const apiPath=distribution.CacheBehaviors[0];
-r.PersistenceCors=res('AWS::CloudFront::ResponseHeadersPolicy',{
-  ResponseHeadersPolicyConfig:{Name:sub('${AWS::StackName}-${AWS::Region}-api-cors'),CorsConfig:{
-    AccessControlAllowCredentials:false,AccessControlAllowHeaders:{Items:['Authorization','Content-Type']},
-    AccessControlAllowMethods:{Items:apiPath.AllowedMethods},
-    AccessControlAllowOrigins:{Items:[sub('https://${FrontendDomain}')]},OriginOverride:true,
-  }},
-},{Condition:'HasPersistenceDomain'});
-apiPath.ResponseHeadersPolicyId=iff('HasPersistenceDomain',ref('PersistenceCors'));
-const csp="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com wss:";
-const cspEnd="; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
-r.ResponseHeaders.Properties.ResponseHeadersPolicyConfig.SecurityHeadersConfig.ContentSecurityPolicy.ContentSecurityPolicy=iff('HasPersistenceDomain',sub(csp+' https://${PersistenceDomain}'+cspEnd),csp+cspEnd);
-Object.assign(template.Outputs,{InstanceId:{Value:ref('ApiInstance')},DataTable:{Value:ref('DataTable')},PhotosBucket:{Value:ref('PhotosBucket')},ApiBase:{Value:iff('HasPersistenceDomain',sub('https://${PersistenceDomain}/api'),'/api')}});
+const forward={Type:'forward',TargetGroupArn:ref('SiteTargets')};
+r.SiteHttp=res('AWS::ElasticLoadBalancingV2::Listener',{
+  LoadBalancerArn:ref('SiteBalancer'),Port:80,Protocol:'HTTP',DefaultActions:[iff('HasFrontendDomain',{
+    Type:'redirect',RedirectConfig:{Protocol:'HTTPS',Port:'443',StatusCode:'HTTP_301'},
+  },forward)],
+});
+r.SiteHttps=res('AWS::ElasticLoadBalancingV2::Listener',{
+  LoadBalancerArn:ref('SiteBalancer'),Port:443,Protocol:'HTTPS',SslPolicy:'ELBSecurityPolicy-TLS13-1-2-2021-06',
+  Certificates:[{CertificateArn:ref('FrontendCertificateArn')}],DefaultActions:[forward],
+},{Condition:'HasFrontendDomain'});
+Object.assign(template.Outputs,{
+  InstanceId:{Value:ref('ApiInstance')},DataTable:{Value:ref('DataTable')},PhotosBucket:{Value:ref('PhotosBucket')},ApiBase:{Value:apiBase},
+  FrontendUrl:{Value:iff('HasFrontendDomain',sub('https://${FrontendDomain}/'),sub('http://${SiteBalancer.DNSName}/'))},
+  SiteDnsTarget:{Value:att('SiteBalancer','DNSName')},
+});
 template.Outputs.StrandsFunctionName={Condition:'HasStrands',Value:ref('StrandsFunction')};

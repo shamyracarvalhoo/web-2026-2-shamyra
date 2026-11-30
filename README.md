@@ -39,33 +39,29 @@ O sistema aceita **uma solicitação ativa por objeto de cada vez**. Enquanto el
 
 ## Arquitetura implementada
 
-```text
-Navegador
-  ├─ CloudFront → S3 privado → frontend
-  ├─ Cognito → código + PKCE → access token
-  ├─ /api/* → CloudFront sem cache → API Node.js na EC2
-  │                                      ├─ DynamoDB: usuários, objetos, solicitações
-  │                                      └─ S3 privado: fotografias via URLs temporárias
-  └─ WebSocket → API Gateway
-                     ├─ $connect → Lambda authorizer → valida JWT Cognito
-                     ├─ Lambda → DynamoDB: conexão e expiração
-                     └─ $default → Lambda → Strands → Bedrock
-                                      └─ Management API → WebSocket → frontend
+```mermaid
+flowchart TD
+  Browser[Navegador] --> ALB[Balanceador HTTPS]
+  Browser --> Cognito[Cognito]
+  Browser --> WS[API Gateway WebSocket]
+  ALB --> EC2[Site e API na EC2]
+  EC2 --> Dynamo[DynamoDB]
+  EC2 --> Photos[S3 privado para fotos]
+  WS --> Chat[Lambda valida acesso e processa mensagens]
+  Chat --> Strands[Strands e Bedrock]
 ```
 
-O backend principal roda em uma EC2 `t3.micro`, com EBS de 8 GB e Docker. Ele usa um endereço IP estável, acesso pelo Systems Manager e nenhuma porta SSH aberta. O grupo de segurança aceita a porta da API somente dos IPs de origem do CloudFront; um segredo adicional identifica as chamadas da distribuição.
-
-Os acessos do navegador usam HTTPS/WSS. Nesta versão acadêmica, o trecho CloudFront → EC2 usa HTTP protegido por restrição de origem e segredo compartilhado; não há TLS nesse trecho. Para uma implantação que exija criptografia em todo o percurso, será necessário adicionar uma origem HTTPS ou uma origem privada adequada.
+O site e a API rodam em uma EC2 `t3.micro`, com EBS de 8 GB e Docker. O Systems Manager dá acesso administrativo. A porta 8080 aceita conexões somente do grupo de segurança do balanceador. O HTTPS termina no balanceador, que encaminha a requisição para a EC2 por HTTP dentro da VPC.
 
 ## Publicação no AWS Academy
 
-A configuração de exemplo seleciona `chatProvider: "strands"` e usa o Amazon Nova Lite da avaliação. O script de implantação empacota o agente Python para o Lambda. Use Python com `pip` e acesso ao PyPI. Se necessário, indique o executável pelo ambiente `STRANDS_PYTHON`. O acesso do CloudFront ao bucket privado do site usa uma OAI com permissão de leitura.
+A configuração de exemplo seleciona `chatProvider: "strands"` e usa o Amazon Nova Lite da avaliação. O script de implantação empacota o agente Python para o Lambda. Use Python com `pip` e acesso ao PyPI. Se necessário, indique o executável pelo ambiente `STRANDS_PYTHON`.
 
 ### 1. Iniciar o laboratório
 
 No Learner Lab, clique em **Start Lab** e aguarde o indicador ficar verde. A sessão precisa permanecer ativa durante a publicação. Verifique em **IAM → Roles** se existe `LabRole` e, na configuração de uma instância, se está disponível `LabInstanceProfile`.
 
-O projeto foi preparado para reutilizar esses recursos. Ele não cria papéis IAM quando os nomes existentes são informados. As permissões e os serviços disponíveis variam entre laboratórios: se CloudFront, Cognito, Secrets Manager ou outro serviço estiver bloqueado, será necessário conferir a restrição com o professor. A configuração não contorna as permissões do Academy.
+O projeto reutiliza os papéis existentes indicados na configuração. Se o laboratório bloquear algum serviço, consulte o primeiro evento de falha da pilha do CloudFormation.
 
 ### 2. Solicitar o certificado
 
@@ -111,7 +107,7 @@ Preencha `frontendCertificateArn` e `chatCertificateArn` com o ARN do certificad
 }
 ```
 
-Para testar com os endereços temporários da AWS, deixe vazios os campos de domínios e dos certificados. O script configurará o endereço CloudFront como callback do Cognito.
+Para uma prévia HTTP no DNS temporário do balanceador, deixe vazios os campos de domínios e certificados. Use o domínio HTTPS final para testar o login do Cognito.
 
 ### 4. Publicar sem salvar as credenciais
 
@@ -132,7 +128,7 @@ aws_session_token
 
 Copie os valores em **Learner Lab → AWS Details → AWS CLI**. Cole somente o valor de cada campo, sem o nome, sem `=` e sem aspas. A entrada fica oculta; as credenciais permanecem na memória do processo e não são gravadas pelo projeto. Não cole esses valores no chat. Renove-os a cada nova sessão do laboratório.
 
-O script gera os pacotes, cria/atualiza a infraestrutura CloudFormation, aguarda o CloudFront, inicia a API na EC2 e envia o frontend. Essa etapa pode levar vários minutos e consumir os créditos do laboratório. Não finalize a sessão durante a execução.
+O script envia os pacotes privados, cria ou atualiza a infraestrutura no CloudFormation e verifica a resposta do site e da API na EC2. A criação do balanceador pode levar alguns minutos e consumir créditos do laboratório. Mantenha a sessão ativa durante a execução.
 
 As saídas ficam em `deployment-outputs.json`, que contém os identificadores e endereços públicos, sem chaves. O modo de demonstração e os exemplos locais não são publicados no banco AWS: o catálogo começa vazio.
 
@@ -144,8 +140,8 @@ Depois da publicação, crie os registros com o responsável pelo domínio:
 
 | Tipo | Nome | Valor nos outputs |
 | --- | --- | --- |
-| CNAME | `www.shamyracarvalho.dunga.web.ufersa.dev.br` | `CloudFrontDomain` |
-| CNAME | `api.shamyracarvalho.dunga.web.ufersa.dev.br` | `CloudFrontDomain` |
+| CNAME | `www.shamyracarvalho.dunga.web.ufersa.dev.br` | `SiteDnsTarget` |
+| CNAME | `api.shamyracarvalho.dunga.web.ufersa.dev.br` | `SiteDnsTarget` |
 | CNAME | `chat.shamyracarvalho.dunga.web.ufersa.dev.br` | `ApiDnsTarget` |
 
 Os valores são hostnames, sem protocolo e sem caminho. Esses registros são diferentes dos CNAME de validação do certificado; mantenha também os registros do ACM para renovação. Se houver Cloudflare, use **DNS only**, sem proxy.
@@ -221,7 +217,7 @@ Esta versão carrega até 1000 registros por tipo e foi dimensionada para uma at
 | Credenciais inválidas ou expiradas | Start Lab e novos valores em AWS Details; sempre inclua o session token. |
 | `AccessDenied` ou serviço não autorizado | Restrições do Learner Lab e permissões do LabRole. Não substitua por credenciais de terceiros. |
 | Stack em `ROLLBACK_COMPLETE` | Confira o evento que falhou no CloudFormation; resolva o motivo antes de remover e recriar a stack. |
-| CloudFront retorna 502/503 para `/api` | EC2 ligada, EIP, porta 8080, prefix list, Docker e `reencontra.service`. |
+| O balanceador retorna 502/503 para `/api` | Verifique a saúde do destino, a porta 8080, o Docker e `reencontra.service`. |
 | API não inicia | Systems Manager → Run Command; logs `sudo journalctl -u reencontra` e `sudo docker logs reencontra-api` na sessão da instância. |
 | Erro no login | Callback exato com `/` final, certificado emitido, domínio correto e sessão Cognito. |
 | Foto não envia | CORS do bucket, foto otimizada até 2 MB e permissões S3 do papel da EC2. |
@@ -251,6 +247,6 @@ Na exclusão da stack, o bucket do frontend, o bucket de fotos, a tabela princip
 - [Cognito: código de autorização e PKCE](https://docs.aws.amazon.com/cognito/latest/developerguide/authorization-endpoint.html)
 - [API Gateway: Lambda authorizer em WebSockets](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-websocket-api-lambda-auth.html)
 - [API Gateway: gerenciamento das conexões](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-how-to-call-websocket-api-connections.html)
-- [CloudFront: cabeçalhos de origem](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/add-origin-custom-headers.html)
+- [Listener HTTPS no Application Load Balancer](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/create-https-listener.html)
 - [ACM: validação de certificados por DNS](https://docs.aws.amazon.com/acm/latest/userguide/dns-validation.html)
 - [Gemini: geração de conteúdo](https://ai.google.dev/api/generate-content)
